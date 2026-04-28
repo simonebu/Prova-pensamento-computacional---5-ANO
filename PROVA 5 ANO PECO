@@ -1,0 +1,541 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { initializeApp } from 'firebase/app';
+import { 
+  getFirestore, 
+  collection, 
+  addDoc, 
+  onSnapshot 
+} from 'firebase/firestore';
+import { 
+  getAuth, 
+  signInAnonymously, 
+  onAuthStateChanged,
+  signInWithCustomToken 
+} from 'firebase/auth';
+import { 
+  User, 
+  Users, 
+  Hash, 
+  Play, 
+  CheckCircle, 
+  XCircle,
+  Bot, 
+  Building2, 
+  Code2, 
+  RotateCcw, 
+  Zap, 
+  Monitor, 
+  MousePointer2, 
+  Cpu,
+  Search,
+  ChevronRight,
+  AlertTriangle,
+  Lightbulb,
+  Eye,
+  ArrowLeft,
+  Shuffle,
+  Sparkles,
+  MessageSquare,
+  Loader2
+} from 'lucide-react';
+
+// Configuração Firebase
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'pc-5ano-gemini';
+const apiKey = ""; // A chave é injetada pelo ambiente
+
+// Função auxiliar para embaralhar arrays
+const shuffleArray = (array) => {
+  const newArr = [...array];
+  for (let i = newArr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [newArr[i], newArr[j]] = [newArr[j], newArr[i]];
+  }
+  return newArr;
+};
+
+// Integração com a API do Gemini
+async function callGemini(prompt, retries = 5) {
+  for (let i = 0; i < retries; i++) {
+    try {
+      const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          systemInstruction: { parts: [{ text: "Você é um tutor de Pensamento Computacional divertido para alunos do 5º ano do ensino fundamental. Sua linguagem deve ser simples, motivadora e lúdica." }] }
+        })
+      });
+
+      if (!response.ok) throw new Error('Falha na API');
+      const data = await response.json();
+      return data.candidates?.[0]?.content?.parts?.[0]?.text;
+    } catch (error) {
+      if (i === retries - 1) throw error;
+      await new Promise(resolve => setTimeout(resolve, Math.pow(2, i) * 1000));
+    }
+  }
+}
+
+// Componentes Visuais de Blocos
+const BlockControl = ({ children, nested }) => (
+  <div className={`bg-orange-500 text-white p-2 rounded-lg font-bold text-xs mb-1 flex items-center gap-2 shadow-sm ${nested ? 'ml-6' : 'w-full'}`}>
+    <RotateCcw size={12} /> {children}
+  </div>
+);
+
+const BlockMotion = ({ children, nested }) => (
+  <div className={`bg-blue-500 text-white p-2 rounded-lg font-bold text-xs mb-1 flex items-center gap-2 shadow-sm ${nested ? 'ml-6' : 'w-full'}`}>
+    <ChevronRight size={12} /> {children}
+  </div>
+);
+
+const App = () => {
+  const [user, setUser] = useState(null);
+  const [view, setView] = useState('login'); 
+  const [student, setStudent] = useState({ name: '', number: '', class: '' });
+  const [shuffledQuestions, setShuffledQuestions] = useState([]);
+  const [currentQ, setCurrentQ] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [results, setResults] = useState([]);
+  const [finalScore, setFinalScore] = useState(0);
+  
+  // Estados da IA
+  const [hint, setHint] = useState(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiExplaining, setAiExplaining] = useState(null);
+
+  // Base de questões original
+  const rawQuestions = [
+    {
+      title: "Cérebro do Robô",
+      text: "Qual destas peças é o 'Processador', responsável por pensar e executar as ordens do robô?",
+      explanation: "O Processador (CPU) é o cérebro eletrônico que coordena todas as ações.",
+      options: [
+        { text: "Monitor", correct: false },
+        { text: "Processador (CPU)", correct: true },
+        { text: "Teclado", correct: false }
+      ],
+      icon: <Cpu size={40} className="text-blue-500" />
+    },
+    {
+      title: "Coleta Eficiente",
+      text: "O robô precisa pegar 3 toras de madeira. Qual código usa menos blocos e faz o mesmo trabalho?",
+      explanation: "O laço de repetição (Repita 3x) evita que tenhamos que escrever o mesmo código várias vezes.",
+      options: [
+        { text: "Repita 3 vezes [Mover + Coletar]", correct: true },
+        { text: "Mover + Coletar (apenas 1 vez)", correct: false },
+        { text: "Repita 10 vezes [Pular]", correct: false }
+      ],
+      visual: (
+        <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
+          <BlockControl>Repita [ 3 ] vezes</BlockControl>
+          <BlockMotion nested>Mover 1 passo</BlockMotion>
+          <BlockMotion nested>Coletar Madeira</BlockMotion>
+        </div>
+      )
+    },
+    {
+      title: "Lógica do Banco",
+      text: "O banco só abre se: 'Segunda-feira' E 'Horário maior que 9h'. Hoje é Segunda às 8h. O robô pode entrar?",
+      explanation: "Na lógica 'E', as duas coisas precisam ser verdadeiras ao mesmo tempo.",
+      options: [
+        { text: "Sim, porque já é segunda", correct: false },
+        { text: "Não, pois o horário ainda não é maior que 9h", correct: true },
+        { text: "Sim, o robô entra a qualquer hora", correct: false }
+      ],
+      icon: <Building2 size={40} className="text-orange-600" />
+    },
+    {
+      title: "Energia do Projeto",
+      text: "Para um motor de robô girar, o circuito elétrico precisa estar como?",
+      explanation: "A eletricidade só flui em circuitos 'fechados'.",
+      options: [
+        { text: "Aberto (fio solto)", correct: false },
+        { text: "Fechado (caminho completo)", correct: true },
+        { text: "Desligado da bateria", correct: false }
+      ],
+      icon: <Zap size={40} className="text-yellow-500" />
+    },
+    {
+      title: "Laços de Repetição",
+      text: "Se você colocar um bloco 'Repita 5 vezes [ Bip ]', quantos sons o robô vai fazer?",
+      explanation: "O número no bloco de repetição define exatamente quantas vezes a ação interna acontecerá.",
+      options: [
+        { text: "5 bips", correct: true },
+        { text: "1 bip", correct: false },
+        { text: "Nenhum bip", correct: false }
+      ],
+      icon: <RotateCcw size={40} className="text-indigo-500" />
+    },
+    {
+      title: "Sensor de Obstáculo",
+      text: "Qual sensor o robô usa para detectar que há uma parede à sua frente sem encostar nela?",
+      explanation: "O sensor Ultrassônico funciona como o sonar de um morcego.",
+      options: [
+        { text: "Sensor de Toque", correct: false },
+        { text: "Sensor Ultrassônico (Distância)", correct: true },
+        { text: "Sensor de Som", correct: false }
+      ],
+      icon: <Bot size={40} className="text-purple-500" />
+    },
+    {
+      title: "Estrutura SE",
+      text: "Qual bloco usamos para que o robô tome uma decisão baseada em uma condição (Sim ou Não)?",
+      explanation: "O bloco 'SE' permite ao robô decidir caminhos diferentes no código.",
+      options: [
+        { text: "Bloco Mover", correct: false },
+        { text: "Bloco SE / ENTÃO", correct: true },
+        { text: "Bloco Girar", correct: false }
+      ],
+      icon: <Lightbulb size={40} className="text-green-500" />
+    },
+    {
+      title: "Consertando Erros",
+      text: "Na programação, como chamamos o ato de encontrar um erro no código e corrigi-lo?",
+      explanation: "Depuração (ou Debugging) é o processo de fazer o código funcionar corretamente.",
+      options: [
+        { text: "Deletar tudo", correct: false },
+        { text: "Depurar (Debug)", correct: true },
+        { text: "Digitar rápido", correct: false }
+      ],
+      icon: <AlertTriangle size={40} className="text-red-500" />
+    },
+    {
+      title: "Lógica de Padrão",
+      text: "Complete o padrão: [Círculo, Quadrado, Estrela, Círculo, Quadrado...]. O que vem agora?",
+      explanation: "Padrões são sequências que se repetem de forma previsível.",
+      options: [
+        { text: "Estrela", correct: true },
+        { text: "Triângulo", correct: false },
+        { text: "Círculo", correct: false }
+      ],
+      icon: <Search size={40} className="text-slate-400" />
+    }
+  ];
+
+  useEffect(() => {
+    const initAuth = async () => {
+      if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+        await signInWithCustomToken(auth, __initial_auth_token);
+      } else {
+        await signInAnonymously(auth);
+      }
+    };
+    initAuth();
+    const unsubscribe = onAuthStateChanged(auth, setUser);
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const q = collection(db, 'artifacts', appId, 'public', 'data', 'notas_shuffled_ai');
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const data = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setResults(data);
+    });
+    return () => unsubscribe();
+  }, [user]);
+
+  const startQuiz = () => {
+    const shuffled = shuffleArray(rawQuestions).map(q => ({
+      ...q,
+      options: shuffleArray(q.options)
+    }));
+    setShuffledQuestions(shuffled);
+    setCurrentQ(0);
+    setAnswers({});
+    setView('quiz');
+    setHint(null);
+  };
+
+  const requestHint = async () => {
+    const q = shuffledQuestions[currentQ];
+    setAiLoading(true);
+    const prompt = `Estou em uma aula de Pensamento Computacional do 5º ano. A pergunta é: "${q.text}". As opções são: ${q.options.map(o => o.text).join(", ")}. Sem dizer qual é a resposta certa, me dê uma dica pequena e misteriosa para eu pensar.`;
+    try {
+      const res = await callGemini(prompt);
+      setHint(res);
+    } catch (e) {
+      setHint("O robô está com sono... tente pensar sozinho por enquanto!");
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
+  const getAiExplanation = async (idx) => {
+    const q = shuffledQuestions[idx];
+    const userAns = q.options[answers[idx]].text;
+    const correctAns = q.options.find(o => o.correct).text;
+    
+    setAiExplaining(idx);
+    const prompt = `Um aluno do 5º ano errou a pergunta: "${q.text}". Ele marcou "${userAns}" mas a correta era "${correctAns}". Explique de um jeito muito amigável e encorajador o porquê da resposta correta estar certa, usando exemplos do dia a dia.`;
+    
+    try {
+      const res = await callGemini(prompt);
+      alert("✨ Explicação Inteligente:\n\n" + res);
+    } catch (e) {
+      alert("Ops! O cérebro do robô travou. A resposta correta é: " + correctAns);
+    } finally {
+      setAiExplaining(null);
+    }
+  };
+
+  const handleAnswer = (optionIndex) => {
+    const newAnswers = { ...answers, [currentQ]: optionIndex };
+    setAnswers(newAnswers);
+    setHint(null);
+    
+    if (currentQ < shuffledQuestions.length - 1) {
+      setCurrentQ(currentQ + 1);
+    } else {
+      processResults(newAnswers);
+    }
+  };
+
+  const processResults = async (finalAns) => {
+    let score = 0;
+    shuffledQuestions.forEach((q, i) => {
+      if (q.options[finalAns[i]].correct) score++;
+    });
+    setFinalScore(score);
+
+    const payload = {
+      ...student,
+      score: score.toFixed(1),
+      correct: score,
+      total: shuffledQuestions.length,
+      timestamp: new Date().toISOString()
+    };
+
+    if (!user) return;
+    try {
+      await addDoc(collection(db, 'artifacts', appId, 'public', 'data', 'notas_shuffled_ai'), payload);
+      setView('result');
+    } catch (e) { console.error(e); }
+  };
+
+  if (view === 'login') {
+    return (
+      <div className="min-h-screen bg-indigo-900 flex items-center justify-center p-4 font-sans text-slate-800">
+        <div className="bg-white p-8 rounded-[2.5rem] shadow-2xl w-full max-w-md border-b-[12px] border-indigo-950">
+          <div className="w-20 h-20 bg-indigo-100 rounded-3xl flex items-center justify-center mx-auto mb-6 rotate-3">
+            <Bot size={44} className="text-indigo-600" />
+          </div>
+          <h1 className="text-2xl font-black text-center uppercase tracking-tighter">Desafio IA</h1>
+          <p className="text-center text-slate-400 font-bold text-xs mb-8 tracking-[0.2em]">PENSAMENTO COMPUTACIONAL • 5º ANO</p>
+          
+          <div className="space-y-4">
+            <input 
+              className="w-full p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl outline-none focus:border-indigo-500 font-bold"
+              placeholder="Seu Nome"
+              onChange={e => setStudent({...student, name: e.target.value})}
+            />
+            <div className="flex gap-4">
+              <input className="w-1/4 p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl outline-none text-center font-black" placeholder="Nº" onChange={e => setStudent({...student, number: e.target.value})}/>
+              <input className="w-3/4 p-4 bg-slate-50 border-2 border-slate-100 rounded-2xl outline-none font-bold" placeholder="Turma" onChange={e => setStudent({...student, class: e.target.value})}/>
+            </div>
+            <button 
+              onClick={() => student.name && student.class && startQuiz()}
+              className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-black py-5 rounded-2xl shadow-xl transform active:scale-95 transition-all text-xl mt-4"
+            >
+              COMEÇAR PROVA
+            </button>
+            <button onClick={() => setView('admin')} className="w-full text-slate-300 text-[10px] font-black hover:text-indigo-600 uppercase tracking-widest mt-4">Painel do Professor</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (view === 'quiz') {
+    const q = shuffledQuestions[currentQ];
+    return (
+      <div className="min-h-screen bg-slate-100 p-4 md:p-8 font-sans">
+        <div className="max-w-2xl mx-auto">
+          <div className="flex justify-between items-center mb-6 bg-white p-4 rounded-2xl shadow-sm border border-slate-200">
+            <div className="font-black text-indigo-600">Questão {currentQ + 1} de {shuffledQuestions.length}</div>
+            <div className="w-32 bg-slate-100 h-3 rounded-full overflow-hidden">
+               <div className="bg-indigo-500 h-full transition-all duration-500" style={{width: `${((currentQ+1)/shuffledQuestions.length)*100}%`}}></div>
+            </div>
+          </div>
+
+          <div className="bg-white p-8 rounded-[3rem] shadow-xl border-2 border-slate-200 relative overflow-hidden">
+            <h2 className="text-2xl font-black text-slate-800 mb-6 uppercase tracking-tight border-l-8 border-indigo-600 pl-4">{q.title}</h2>
+            <p className="text-xl text-slate-600 mb-8 font-semibold leading-relaxed">{q.text}</p>
+            
+            <div className="mb-8 flex flex-col items-center gap-4">
+               {q.visual || (q.icon && <div className="p-8 bg-indigo-50 rounded-[2rem] text-indigo-600">{q.icon}</div>)}
+               
+               {/* Recurso Gemini: Dica Inteligente */}
+               <div className="w-full">
+                 {!hint ? (
+                   <button 
+                    onClick={requestHint}
+                    disabled={aiLoading}
+                    className="flex items-center gap-2 text-xs font-black text-amber-500 bg-amber-50 px-4 py-2 rounded-full hover:bg-amber-100 transition-colors mx-auto"
+                   >
+                     {aiLoading ? <Loader2 className="animate-spin" size={14} /> : <Sparkles size={14} />}
+                     ✨ PEDIR DICA INTELIGENTE
+                   </button>
+                 ) : (
+                   <div className="bg-amber-50 border-2 border-amber-100 p-4 rounded-2xl text-amber-800 text-sm font-bold flex items-start gap-3">
+                      <Bot size={20} className="shrink-0 mt-1" />
+                      <p>{hint}</p>
+                   </div>
+                 )}
+               </div>
+            </div>
+
+            <div className="grid gap-3">
+              {q.options.map((opt, idx) => (
+                <button
+                  key={idx}
+                  onClick={() => handleAnswer(idx)}
+                  className="w-full p-5 bg-slate-50 border-2 border-slate-100 rounded-3xl hover:border-indigo-600 hover:bg-indigo-50 transition-all text-left font-bold text-slate-700 flex items-center gap-4 group"
+                >
+                  <div className="w-10 h-10 rounded-xl bg-white border-2 flex items-center justify-center text-slate-400 group-hover:text-indigo-600 group-hover:border-indigo-300 transition-colors uppercase font-black text-sm">
+                    {String.fromCharCode(65 + idx)}
+                  </div>
+                  <span className="text-lg">{opt.text}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (view === 'result') {
+    return (
+      <div className="min-h-screen bg-indigo-600 flex items-center justify-center p-4">
+        <div className="bg-white p-12 rounded-[4rem] shadow-2xl text-center max-w-sm w-full border-b-[16px] border-indigo-900">
+          <CheckCircle size={80} className="text-green-500 mx-auto mb-6" />
+          <h1 className="text-4xl font-black text-slate-800 mb-2 tracking-tighter">Enviado!</h1>
+          <p className="text-slate-500 font-bold mb-10">Tudo salvo. Que tal revisar seus conhecimentos?</p>
+          
+          <div className="bg-indigo-50 p-8 rounded-[3rem] text-indigo-900 mb-8 border-4 border-indigo-100">
+            <p className="text-xs font-black uppercase tracking-widest opacity-50 mb-2">Sua Nota Final</p>
+            <div className="text-8xl font-black">{finalScore}.0</div>
+            <p className="font-bold opacity-50 mt-1">de 9.0 pontos</p>
+          </div>
+
+          <button onClick={() => setView('review')} className="w-full py-5 bg-indigo-600 text-white font-black rounded-3xl mb-4 shadow-lg hover:bg-indigo-700 flex items-center justify-center gap-2">
+            <Eye size={20} /> REVISAR RESPOSTAS
+          </button>
+          <button onClick={() => window.location.reload()} className="w-full text-slate-400 font-black uppercase text-xs">Finalizar</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (view === 'review') {
+    return (
+      <div className="min-h-screen bg-slate-100 p-4 md:p-8 font-sans">
+        <div className="max-w-3xl mx-auto pb-20">
+          <div className="flex items-center gap-4 mb-8">
+            <button onClick={() => setView('result')} className="bg-white p-3 rounded-2xl shadow-sm"><ArrowLeft /></button>
+            <h1 className="text-3xl font-black text-slate-800">Correção</h1>
+          </div>
+
+          <div className="space-y-6">
+            {shuffledQuestions.map((q, i) => {
+              const selectedIdx = answers[i];
+              const isCorrect = q.options[selectedIdx]?.correct;
+              const correctIdx = q.options.findIndex(o => o.correct);
+
+              return (
+                <div key={i} className={`bg-white p-8 rounded-[2.5rem] shadow-sm border-l-[16px] ${isCorrect ? 'border-green-500' : 'border-red-500'}`}>
+                  <div className="flex justify-between items-start mb-6">
+                    <span className="font-black text-slate-300 text-sm uppercase tracking-widest">Questão {i+1}</span>
+                    {isCorrect ? <CheckCircle className="text-green-500" /> : <XCircle className="text-red-500" />}
+                  </div>
+                  <p className="text-xl font-black text-slate-800 mb-6">{q.text}</p>
+                  
+                  <div className="space-y-3 mb-6">
+                    <div className={`p-4 rounded-2xl border-2 flex items-center gap-4 font-bold ${isCorrect ? 'bg-green-50 border-green-200 text-green-700' : 'bg-red-50 border-red-200 text-red-700'}`}>
+                       <span className="bg-white w-8 h-8 rounded-lg flex items-center justify-center border uppercase">{String.fromCharCode(65 + selectedIdx)}</span>
+                       Sua escolha: {q.options[selectedIdx]?.text}
+                    </div>
+                    {!isCorrect && (
+                       <div className="p-4 bg-indigo-50 border-indigo-200 border-2 text-indigo-700 rounded-2xl flex items-center gap-4 font-bold relative group">
+                          <span className="bg-white w-8 h-8 rounded-lg flex items-center justify-center border uppercase text-indigo-600">{String.fromCharCode(65 + correctIdx)}</span>
+                          Resposta correta: {q.options[correctIdx].text}
+                          
+                          {/* Recurso Gemini: Explicação Personalizada */}
+                          <button 
+                            onClick={() => getAiExplanation(i)}
+                            disabled={aiExplaining === i}
+                            className="absolute right-4 top-1/2 -translate-y-1/2 bg-indigo-100 text-indigo-600 p-2 rounded-full hover:bg-indigo-200 transition-all flex items-center gap-2 text-[10px]"
+                          >
+                            {aiExplaining === i ? <Loader2 size={12} className="animate-spin" /> : <MessageSquare size={12} />}
+                            ✨ ME EXPLIQUE MELHOR
+                          </button>
+                       </div>
+                    )}
+                  </div>
+
+                  <div className="bg-slate-50 p-6 rounded-3xl border-2 border-slate-100">
+                    <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-2">Por que esta é a correta?</p>
+                    <p className="text-slate-600 font-bold italic leading-relaxed text-sm">{q.explanation}</p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <button onClick={() => window.location.reload()} className="w-full mt-10 py-6 bg-indigo-600 text-white font-black rounded-3xl shadow-2xl text-xl">CONCLUÍDO</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (view === 'admin') {
+    return (
+      <div className="min-h-screen bg-slate-950 p-4 md:p-8 text-white">
+        <div className="max-w-5xl mx-auto">
+          <div className="flex justify-between items-center mb-10">
+            <h1 className="text-3xl font-black text-indigo-400 flex items-center gap-3"><Users size={32} /> Relatório de Notas</h1>
+            <button onClick={() => setView('login')} className="bg-slate-800 px-8 py-3 rounded-2xl font-bold border-b-4 border-slate-900">Voltar</button>
+          </div>
+
+          <div className="bg-slate-900 rounded-[3rem] overflow-hidden shadow-2xl border border-slate-800">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-800/50 text-slate-500 text-[10px] font-black uppercase tracking-[0.2em]">
+                  <th className="p-6">Nº / Turma</th>
+                  <th className="p-6">Nome Completo</th>
+                  <th className="p-6 text-center">Acertos</th>
+                  <th className="p-6 text-center">Nota (9.0)</th>
+                  <th className="p-6 text-right">Data</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800 font-bold">
+                {results.length === 0 ? (
+                  <tr><td colSpan="5" className="p-20 text-center text-slate-600 italic">Aguardando envios...</td></tr>
+                ) : (
+                  results.sort((a,b) => new Date(b.timestamp) - new Date(a.timestamp)).map(res => (
+                    <tr key={res.id} className="hover:bg-slate-800/30 transition-colors">
+                      <td className="p-6"><span className="text-indigo-400 font-mono text-sm">{res.number} • {res.class}</span></td>
+                      <td className="p-6 text-slate-200">{res.name}</td>
+                      <td className="p-6 text-center text-slate-500">{res.correct} / 9</td>
+                      <td className="p-6 text-center text-3xl font-black text-indigo-400">{res.score}</td>
+                      <td className="p-6 text-right text-[10px] text-slate-600 uppercase">{new Date(res.timestamp).toLocaleString('pt-BR')}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return null;
+};
+
+export default App;
